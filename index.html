@@ -1709,9 +1709,16 @@
         try {
           if (window.sessionStorage && sessionStorage.getItem('lx_visit_logged')) return;
           if (window.sessionStorage) sessionStorage.setItem('lx_visit_logged', '1');
+          // 跨标签页去重：10 秒内只记一次，避免同一访客双击链接同时开两个标签页写出两条
+          var lastTs = 0;
+          try { lastTs = parseInt(localStorage.getItem('lx_visit_last') || '0', 10) || 0; } catch (e2) {}
+          if (lastTs && Date.now() - lastTs < 10000) return;
+          try { localStorage.setItem('lx_visit_last', String(Date.now())); } catch (e2) {}
         } catch (e) {}
         var p = parseUA(navigator.userAgent || '');
         var done = false;
+        // 已拿到的最好数据：IP 一到手就先存下来，超时兜底时也带着 IP 写库，不再写空 IP
+        var best = { ip: '', country: '', province: '', city: '', isp: '', org: '', asn: '', latitude: 0, longitude: 0, timezone: '' };
         function finish(d) {
           if (done) return;
           done = true;
@@ -1729,6 +1736,7 @@
         }
         // 先用 ip.sb 拿 IP + 全套地理详情（国家/省/市/运营商/ASN/经纬度/时区），失败再用 ipapi 补
         function enrichIp(ip, fallbackCity) {
+          if (ip) best.ip = ip;
           fetchJSON('https://api.ip.sb/geoip/' + encodeURIComponent(ip)).then(function (g) {
             if (g && (g.country || g.city || g.isp)) return finish(normalizeGeo(g, ip, fallbackCity));
             return fetchJSON('https://ipapi.co/' + encodeURIComponent(ip) + '/json/').then(function (g2) {
@@ -1743,10 +1751,14 @@
           if (fallbackDone) return;
           fallbackDone = true;
           fetchJSON('https://api.ip.sb/json').then(function (d) {
-            if (d && d.ip) return finish(normalizeGeo(d, d.ip, d.city || ''));
-            return fetchJSON('https://api.ipify.org?format=json').then(function (d2) {
-              if (d2 && d2.ip) enrichIp(d2.ip, '');
-              else finish({ ip: '', country: '', province: '', city: '', isp: '', org: '', asn: '', latitude: 0, longitude: 0, timezone: '' });
+            if (d && d.ip) { best.ip = d.ip; return finish(normalizeGeo(d, d.ip, d.city || '')); }
+            return fetch('https://www.cloudflare.com/cdn-cgi/trace', { mode: 'cors' }).then(function (r) { return r.text(); }).catch(function () { return ''; }).then(function (t) {
+              var m = t && t.match(/ip=([0-9a-fA-F:.]+)/);
+              if (m && m[1]) { best.ip = m[1]; return enrichIp(m[1], ''); }
+              return fetchJSON('https://api.ipify.org?format=json').then(function (d2) {
+                if (d2 && d2.ip) { best.ip = d2.ip; enrichIp(d2.ip, ''); }
+                else finish(best);
+              });
             });
           });
         }
@@ -1762,7 +1774,7 @@
           s.onerror = function () { window.clearTimeout(timer); fallbackIp(); };
           document.head.appendChild(s);
         } catch (e) { fallbackIp(); }
-        window.setTimeout(function () { finish({ ip: '', country: '', province: '', city: '', isp: '', org: '', asn: '', latitude: 0, longitude: 0, timezone: '' }); }, 9000);
+        window.setTimeout(function () { finish(best); }, 15000);
       }
 
       logVisit();
