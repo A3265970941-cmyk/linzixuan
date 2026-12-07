@@ -701,6 +701,86 @@
       color: var(--ink-muted);
     }
 
+    /* Guestbook 留言板 */
+    .guestbook-note {
+      margin: 12px 2px 0;
+      font-size: 12.5px;
+      color: var(--ink-muted);
+    }
+
+    .gb-form {
+      border: 1px solid var(--line-strong);
+      border-radius: 14px;
+      padding: 12px;
+      background: var(--bg-sheet);
+    }
+
+    .gb-form input,
+    .gb-form textarea {
+      width: 100%;
+      box-sizing: border-box;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: transparent;
+      font-family: var(--sans);
+      font-size: 14px;
+      color: var(--ink-primary);
+      padding: 10px 12px;
+      margin-bottom: 10px;
+      outline: none;
+    }
+
+    .gb-submit {
+      background: var(--ink-primary);
+      color: #FFFFFF;
+      border: none;
+      border-radius: 999px;
+      font-family: var(--sans);
+      font-size: 13px;
+      padding: 8px 20px;
+      cursor: pointer;
+    }
+
+    .gb-list {
+      margin-top: 6px;
+    }
+
+    .gb-item {
+      border-top: 1px solid var(--line);
+      padding-top: 14px;
+      margin-top: 14px;
+    }
+
+    .gb-meta {
+      margin-bottom: 4px;
+    }
+
+    .gb-nick {
+      font-weight: 600;
+      font-size: 14px;
+    }
+
+    .gb-time {
+      font-size: 12px;
+      color: var(--ink-muted);
+      margin-left: 8px;
+    }
+
+    .gb-content {
+      font-size: 14px;
+      line-height: 1.85;
+      color: var(--ink-secondary);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .gb-empty,
+    .gb-status {
+      font-size: 13px;
+      color: var(--ink-muted);
+      margin-top: 10px;
+    }
+
     /* Fullscreen Lightbox */
     .lightbox {
       position: fixed;
@@ -1183,6 +1263,20 @@
         </div>
       </section>
 
+      <!-- Guestbook 留言板 -->
+      <section class="section guestbook" aria-label="留言板">
+        <p class="section-eyebrow">留言板</p>
+        <h2 class="section-heading">路过的话，留一句话给我</h2>
+        <form id="gb-form" class="gb-form">
+          <input id="gb-nick" type="text" maxlength="20" placeholder="你的名字" required>
+          <textarea id="gb-msg" rows="3" maxlength="500" placeholder="写点什么给我吧……" required></textarea>
+          <button class="gb-submit" type="submit">留一句话</button>
+        </form>
+        <div id="gb-list" class="gb-list"></div>
+        <p id="gb-status" class="gb-status"></p>
+        <p class="guestbook-note">留言是公开可见的，写完就能看到；不用留手机号和邮箱。打开页面会记录访问的 IP 与地区（精确到区县需允许位置授权），仅站长可见。</p>
+      </section>
+
       <footer class="page-footer">
         林子轩 · 福州 / 厦门
       </footer>
@@ -1516,6 +1610,227 @@
           });
         });
       });
+    })();
+  </script>
+
+  <!-- Guestbook + visit logging (Supabase) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script>
+    (function () {
+      var SB_URL = 'https://hzqituvummnqfvxuiuxy.supabase.co';
+      var SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imh6cWl0dXZ1bW1ucWZ2eHVpdXh5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY2NDEzMDAsImV4cCI6MjExMjIxNzMwMH0.uZrvINNjGnKGiZxAL1ooZuLcmd1SIBSw0HH63zalZ4k';
+      var configured = SB_URL && SB_URL.indexOf('__SUPABASE') !== 0;
+      var sb = null;
+      if (configured && window.supabase) {
+        try { sb = window.supabase.createClient(SB_URL, SB_KEY); } catch (e) { sb = null; }
+      }
+
+      function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+          return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+      }
+
+      function fmtTime(t) {
+        try {
+          var d = new Date(t);
+          return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2) + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+        } catch (e) { return ''; }
+      }
+
+      // 访客记录：每次打开记一条（同一标签页会话内只记一次），非常详细的 IP 与设备信息存到 visits 表，仅站长在 Supabase 后台可见
+      function saveVisit(d) {
+        if (!sb) return;
+        try {
+          sb.from('visits').insert({
+            ip: d.ip || '',
+            country: d.country || '',
+            province: d.province || '',
+            city: d.city || '',
+            district: d.district || '',
+            geo_source: d.geoSource || 'ip',
+            postcode: d.postcode || '',
+            isp: d.isp || '',
+            org: d.org || '',
+            asn: d.asn || '',
+            latitude: d.latitude || 0,
+            longitude: d.longitude || 0,
+            timezone: d.timezone || '',
+            device: d.device || '',
+            os: d.os || '',
+            browser: d.browser || '',
+            screen: (window.screen ? window.screen.width + 'x' + window.screen.height : ''),
+            language: navigator.language || '',
+            ua: navigator.userAgent || '',
+            referrer: document.referrer || '',
+            path: location.pathname || '/'
+          }).then(function () {});
+        } catch (e) {}
+      }
+
+      // 从 UA 里解析设备 / 系统 / 浏览器
+      function parseUA(ua) {
+        var device = 'Desktop', os = '', browser = '', m;
+        if (/iPhone/i.test(ua)) { device = 'iPhone'; m = ua.match(/OS (\d+)[_.](\d+)/); os = 'iOS' + (m ? ' ' + m[1] + '.' + m[2] : ''); }
+        else if (/iPad/i.test(ua)) { device = 'iPad'; m = ua.match(/OS (\d+)[_.](\d+)/); os = 'iOS' + (m ? ' ' + m[1] + '.' + m[2] : ''); }
+        else if (/Android/i.test(ua)) { device = /Mobile/i.test(ua) ? 'Android 手机' : 'Android 平板'; m = ua.match(/Android (\d+(?:\.\d+)?)/); os = 'Android' + (m ? ' ' + m[1] : ''); }
+        else if (/Windows/i.test(ua)) { os = 'Windows'; m = ua.match(/Windows NT (\d+\.\d+)/); if (m) os += ' ' + m[1]; }
+        else if (/Mac OS X/i.test(ua)) { os = 'macOS'; m = ua.match(/Mac OS X (\d+)[_.](\d+)/); if (m) os += ' ' + m[1] + '.' + m[2]; }
+        if (/MicroMessenger/i.test(ua)) browser = '微信';
+        else if (/QQ\//i.test(ua)) browser = 'QQ';
+        else if (/Edg\//i.test(ua)) browser = 'Edge';
+        else if (/Chrome\//i.test(ua)) browser = 'Chrome';
+        else if (/Safari\//i.test(ua) && /Version\//i.test(ua)) browser = 'Safari';
+        else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+        return { device: device, os: os, browser: browser };
+      }
+
+      function fetchJSON(url) {
+        return fetch(url, { mode: 'cors' }).then(function (r) { return r.json(); }).catch(function () { return null; });
+      }
+
+      // 把 ip.sb / ipapi 的地理详情统一成同一份字段
+      function normalizeGeo(g, ip, fallbackCity) {
+        var d = { ip: ip, country: '', province: '', city: fallbackCity || '', isp: '', org: '', asn: '', latitude: 0, longitude: 0, timezone: '' };
+        if (!g) return d;
+        d.country = g.country || g.country_name || '';
+        d.province = g.region || g.regionName || g.province || '';
+        d.city = g.city || d.city;
+        d.isp = g.isp || '';
+        d.org = g.organization || g.org || '';
+        d.asn = g.asn ? String(g.asn) : '';
+        d.latitude = g.latitude || g.lat || 0;
+        d.longitude = g.longitude || g.lon || 0;
+        d.timezone = g.timezone || '';
+        return d;
+      }
+
+      function logVisit() {
+        try {
+          if (window.sessionStorage && sessionStorage.getItem('lx_visit_logged')) return;
+          if (window.sessionStorage) sessionStorage.setItem('lx_visit_logged', '1');
+        } catch (e) {}
+        var p = parseUA(navigator.userAgent || '');
+        var done = false;
+        function finish(d) {
+          if (done) return;
+          done = true;
+          d.device = p.device; d.os = p.os; d.browser = p.browser;
+          // 区县：IP 本身只能定位到市一级，区县必须靠访客手机的精确定位；
+          // 等一下 GPS（最多 3 秒），访客点了允许就把区县一起记进去，拒绝就只记到市。
+          getPreciseGeo().then(function (g) {
+            if (g && g.district) {
+              d.district = g.district; d.city = g.city || d.city; d.province = g.province || d.province;
+              d.postcode = g.postcode || d.postcode; d.latitude = g.latitude; d.longitude = g.longitude;
+              d.geoSource = 'gps';
+            }
+            saveVisit(d);
+          });
+        }
+        // 先用 ip.sb 拿 IP + 全套地理详情（国家/省/市/运营商/ASN/经纬度/时区），失败再用 ipapi 补
+        function enrichIp(ip, fallbackCity) {
+          fetchJSON('https://api.ip.sb/geoip/' + encodeURIComponent(ip)).then(function (g) {
+            if (g && (g.country || g.city || g.isp)) return finish(normalizeGeo(g, ip, fallbackCity));
+            return fetchJSON('https://ipapi.co/' + encodeURIComponent(ip) + '/json/').then(function (g2) {
+              finish(normalizeGeo(g2, ip, fallbackCity));
+            });
+          });
+        }
+        // 取 IP：先试搜狐（国内最稳），再试 ip.sb/json，都失败就只记设备与时间
+        var timer = window.setTimeout(function () { fallbackIp(); }, 3000);
+        var fallbackDone = false;
+        function fallbackIp() {
+          if (fallbackDone) return;
+          fallbackDone = true;
+          fetchJSON('https://api.ip.sb/json').then(function (d) {
+            if (d && d.ip) return finish(normalizeGeo(d, d.ip, d.city || ''));
+            return fetchJSON('https://api.ipify.org?format=json').then(function (d2) {
+              if (d2 && d2.ip) enrichIp(d2.ip, '');
+              else finish({ ip: '', country: '', province: '', city: '', isp: '', org: '', asn: '', latitude: 0, longitude: 0, timezone: '' });
+            });
+          });
+        }
+        try {
+          var s = document.createElement('script');
+          s.src = 'https://pv.sohu.com/cityjson?ie=utf-8';
+          s.onload = function () {
+            window.clearTimeout(timer);
+            var sn = window.returnCitySN;
+            if (sn && sn.cip) enrichIp(sn.cip, sn.cname || '');
+            else fallbackIp();
+          };
+          s.onerror = function () { window.clearTimeout(timer); fallbackIp(); };
+          document.head.appendChild(s);
+        } catch (e) { fallbackIp(); }
+        window.setTimeout(function () { finish({ ip: '', country: '', province: '', city: '', isp: '', org: '', asn: '', latitude: 0, longitude: 0, timezone: '' }); }, 9000);
+      }
+
+      logVisit();
+
+      // 精确定位（取区县）：返回含 district 等字段的对象，拿不到就返回 null
+      function getPreciseGeo() {
+        return new Promise(function (resolve) {
+          if (!navigator.geolocation) return resolve(null);
+          var done = false;
+          var timer = window.setTimeout(function () { if (!done) { done = true; resolve(null); } }, 3000);
+          try {
+            navigator.geolocation.getCurrentPosition(function (pos) {
+              if (done) return; done = true; window.clearTimeout(timer);
+              var lat = pos.coords.latitude, lon = pos.coords.longitude;
+              fetchJSON('https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=' + lat + '&longitude=' + lon + '&localityLanguage=zh').then(function (g) {
+                if (g && g.locality) return resolve({ district: g.locality, city: g.city || '', province: g.principalSubdivision || '', postcode: g.postcode || '', latitude: lat, longitude: lon });
+                if (g && g.localityInfo && g.localityInfo.administrative) {
+                  var dist = '';
+                  g.localityInfo.administrative.forEach(function (a) { if (a.adminLevel === 8 || a.adminLevel === 9) dist = a.name; });
+                  if (dist) return resolve({ district: dist, city: g.city || '', province: g.principalSubdivision || '', postcode: g.postcode || '', latitude: lat, longitude: lon });
+                }
+                return fetchJSON('https://nominatim.openstreetmap.org/reverse?format=json&lat=' + lat + '&lon=' + lon + '&accept-language=zh-CN').then(function (n) {
+                  var a = (n && n.address) || {};
+                  resolve({ district: a.city_district || a.district || a.county || a.suburb || '', city: a.city || a.town || '', province: a.state || '', postcode: a.postcode || '', latitude: lat, longitude: lon });
+                });
+              });
+            }, function () { if (!done) { done = true; window.clearTimeout(timer); resolve(null); } }, { timeout: 3000, maximumAge: 60000 });
+          } catch (e) { if (!done) { done = true; window.clearTimeout(timer); resolve(null); } }
+        });
+      }
+
+      // 留言板
+      var listEl = document.getElementById('gb-list');
+      var statusEl = document.getElementById('gb-status');
+      var formEl = document.getElementById('gb-form');
+      function setStatus(t) { if (statusEl) statusEl.textContent = t || ''; }
+      function renderComments(rows) {
+        if (!listEl) return;
+        if (!rows || !rows.length) { listEl.innerHTML = '<p class="gb-empty">还没有留言，你来写第一句。</p>'; return; }
+        listEl.innerHTML = rows.map(function (r) {
+          return '<div class="gb-item"><div class="gb-meta"><span class="gb-nick">' + esc(r.nick) + '</span><span class="gb-time">' + esc(fmtTime(r.created_at)) + '</span></div><div class="gb-content">' + esc(r.content) + '</div></div>';
+        }).join('');
+      }
+      function loadComments() {
+        if (!sb) { setStatus('留言板正在准备中，稍后再来。'); return; }
+        sb.from('comments').select('nick,content,created_at').order('created_at', { ascending: false }).limit(10)
+          .then(function (res) {
+            if (res.error) { setStatus('留言加载失败，刷新再试试。'); return; }
+            renderComments(res.data);
+          });
+      }
+      if (formEl) {
+        formEl.addEventListener('submit', function (ev) {
+          ev.preventDefault();
+          if (!sb) { setStatus('留言板正在准备中，稍后再来。'); return; }
+          var nick = document.getElementById('gb-nick').value.trim();
+          var content = document.getElementById('gb-msg').value.trim();
+          if (!nick || !content) { setStatus('名字和留言都要写一点。'); return; }
+          setStatus('正在发送……');
+          sb.from('comments').insert({ nick: nick, content: content }).then(function (res) {
+            if (res.error) { setStatus('没发出去，刷新再试一次。'); return; }
+            document.getElementById('gb-msg').value = '';
+            setStatus('已留好，谢谢你。');
+            loadComments();
+          });
+        });
+      }
+      loadComments();
     })();
   </script>
 </body>
