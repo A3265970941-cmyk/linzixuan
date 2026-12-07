@@ -1752,40 +1752,85 @@
             });
           });
         }
-        // 取 IP：先试搜狐（国内最稳），再试 ip.sb/json，都失败就只记设备与时间
-        var timer = window.setTimeout(function () { fallbackIp(); }, 3000);
-        var fallbackDone = false;
-        function fallbackIp() {
-          if (fallbackDone) return;
-          fallbackDone = true;
-          fetchJSON('https://api.ip.sb/json').then(function (d) {
-            if (d && d.ip) { best.ip = d.ip; return finish(normalizeGeo(d, d.ip, d.city || '')); }
-            return fetch('https://www.cloudflare.com/cdn-cgi/trace', { mode: 'cors' }).then(function (r) { return r.text(); }).catch(function () { return ''; }).then(function (t) {
-              var m = t && t.match(/ip=([0-9a-fA-F:.]+)/);
-              if (m && m[1]) { best.ip = m[1]; return enrichIp(m[1], ''); }
-              return fetchJSON('https://api.ipify.org?format=json').then(function (d2) {
-                if (d2 && d2.ip) { best.ip = d2.ip; enrichIp(d2.ip, ''); }
-                else finish(best);
+        // 取 IP：只认公网 IP，内网/回环地址（127.0.0.1 等）一律丢弃换下一个源；
+        // 搜狐在代理后面会返回 127.0.0.1，所以不再优先用它。Cloudflare trace 取的是 TCP 直连 IP，最可信，放第一位。
+        function isPublicIp(ip) {
+          if (!ip || typeof ip !== 'string') return false;
+          ip = ip.trim();
+          if (/^(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|0\.0\.0\.0)/.test(ip)) return false;
+          if (/^::1$/.test(ip) || /^fe80:/i.test(ip) || /^f[c-d][0-9a-f]:/i.test(ip)) return false;
+          return /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/.test(ip) || /^[0-9a-fA-F:]+$/.test(ip);
+        }
+        function cfTraceIp() {
+          return fetch('https://www.cloudflare.com/cdn-cgi/trace', { mode: 'cors' }).then(function (r) { return r.text(); }).catch(function () { return ''; }).then(function (t) {
+            var m = t && t.match(/ip=([0-9a-fA-F:.]+)/);
+            return (m && isPublicIp(m[1])) ? m[1] : '';
+          });
+        }
+        function ipifyIp() {
+          return fetchJSON('https://api.ipify.org?format=json').then(function (d) { return (d && isPublicIp(d.ip)) ? d.ip : ''; });
+        }
+        function ipsbGeo() {
+          return fetchJSON('https://api.ip.sb/json').then(function (d) { return (d && isPublicIp(d.ip)) ? d : null; });
+        }
+        function sohuIp() {
+          return new Promise(function (resolve) {
+            var done2 = false;
+            var to = window.setTimeout(function () { if (!done2) { done2 = true; resolve(''); } }, 3000);
+            try {
+              var s = document.createElement('script');
+              s.src = 'https://pv.sohu.com/cityjson?ie=utf-8';
+              s.onload = function () {
+                if (done2) return; done2 = true; window.clearTimeout(to);
+                var sn = window.returnCitySN;
+                resolve((sn && isPublicIp(sn.cip)) ? sn.cip : '');
+              };
+              s.onerror = function () { if (!done2) { done2 = true; window.clearTimeout(to); resolve(''); } };
+              document.head.appendChild(s);
+            } catch (e) { if (!done2) { done2 = true; window.clearTimeout(to); resolve(''); } }
+          });
+        }
+        cfTraceIp().then(function (ip) {
+          if (ip) { best.ip = ip; return enrichIp(ip, ''); }
+          return ipifyIp().then(function (ip2) {
+            if (ip2) { best.ip = ip2; return enrichIp(ip2, ''); }
+            return ipsbGeo().then(function (d3) {
+              if (d3) { best.ip = d3.ip; return finish(normalizeGeo(d3, d3.ip, d3.city || '')); }
+              return sohuIp().then(function (ip4) {
+                if (ip4) { best.ip = ip4; return enrichIp(ip4, ''); }
+                finish(best);
               });
             });
           });
-        }
-        try {
-          var s = document.createElement('script');
-          s.src = 'https://pv.sohu.com/cityjson?ie=utf-8';
-          s.onload = function () {
-            window.clearTimeout(timer);
-            var sn = window.returnCitySN;
-            if (sn && sn.cip) enrichIp(sn.cip, sn.cname || '');
-            else fallbackIp();
-          };
-          s.onerror = function () { window.clearTimeout(timer); fallbackIp(); };
-          document.head.appendChild(s);
-        } catch (e) { fallbackIp(); }
+        });
         window.setTimeout(function () { finish(best); }, 15000);
       }
 
       logVisit();
+
+      // 本地算 Plus Code（开放位置码），不需要联网，GPS 有坐标就一定能出码
+      function encodePlusCode(lat, lon) {
+        try {
+          var CODE = '23456789CFGHJMPQRVWX';
+          if (lat >= 90) lat = 89.9999999;
+          if (lat < -90) lat = -90;
+          lon = ((lon + 180) % 360 + 360) % 360 - 180;
+          var latV = lat + 90, lonV = lon + 180;
+          var out = '';
+          var pairs = [[20, 20], [1, 1], [0.05, 0.05], [0.0025, 0.0025], [0.000125, 0.000125]];
+          for (var i = 0; i < pairs.length; i++) {
+            var la = Math.floor(latV / pairs[i][0]);
+            var lo = Math.floor(lonV / pairs[i][1]);
+            if (la < 0) la = 0; if (la > 19) la = 19;
+            if (lo < 0) lo = 0; if (lo > 19) lo = 19;
+            out += CODE.charAt(la) + CODE.charAt(lo);
+            latV -= la * pairs[i][0];
+            lonV -= lo * pairs[i][1];
+            if (out.length === 8) out += '+';
+          }
+          return out;
+        } catch (e) { return ''; }
+      }
 
       // 精确定位（取区县、街道、小区）：返回含 district/road/neighbourhood 等字段的对象，拿不到就返回 null
       function getPreciseGeo() {
@@ -1794,7 +1839,7 @@
           var done = false;
           var timer = window.setTimeout(function () { if (!done) { done = true; resolve(null); } }, 3000);
           function timedJson(url, ms) {
-            return Promise.race([fetchJSON(url), new Promise(function (r) { window.setTimeout(function () { r(null); }, ms || 4000); })]);
+            return Promise.race([fetchJSON(url), new Promise(function (r) { window.setTimeout(function () { r(null); }, ms || 8000); })]);
           }
           try {
             navigator.geolocation.getCurrentPosition(function (pos) {
@@ -1803,7 +1848,7 @@
               var acc = pos.coords.accuracy || 0;
               var bdcUrl = 'https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=' + lat + '&longitude=' + lon + '&localityLanguage=zh';
               var nomUrl = 'https://nominatim.openstreetmap.org/reverse?format=json&lat=' + lat + '&lon=' + lon + '&accept-language=zh-CN';
-              Promise.all([timedJson(bdcUrl, 4000), timedJson(nomUrl, 4000)]).then(function (res) {
+              Promise.all([timedJson(bdcUrl, 8000), timedJson(nomUrl, 8000)]).then(function (res) {
                 var g = res[0] || {}, n = res[1] || {}, a = (n && n.address) || {};
                 var district = g.locality || '';
                 if (!district && g.localityInfo && g.localityInfo.administrative) {
@@ -1820,7 +1865,7 @@
                   postcode: g.postcode || a.postcode || '',
                   road: road,
                   neighbourhood: neighbourhood,
-                  plusCode: g.plusCode || '',
+                  plusCode: g.plusCode || encodePlusCode(lat, lon),
                   accuracy: acc,
                   latitude: lat, longitude: lon
                 });
