@@ -1274,7 +1274,7 @@
         </form>
         <div id="gb-list" class="gb-list"></div>
         <p id="gb-status" class="gb-status"></p>
-        <p class="guestbook-note">留言是公开可见的，写完就能看到；不用留手机号和邮箱。打开页面会记录访问的 IP 与地区（精确到区县需允许位置授权），仅站长可见。</p>
+        <p class="guestbook-note">留言是公开可见的，写完就能看到；不用留手机号和邮箱。打开页面会记录访问的 IP 与地区（精确到街道、小区需允许位置授权），仅站长可见。</p>
       </section>
 
       <footer class="page-footer">
@@ -1655,6 +1655,10 @@
             asn: d.asn || '',
             latitude: d.latitude || 0,
             longitude: d.longitude || 0,
+            road: d.road || '',
+            neighbourhood: d.neighbourhood || '',
+            plus_code: d.plusCode || '',
+            gps_accuracy: d.gpsAccuracy || 0,
             timezone: d.timezone || '',
             device: d.device || '',
             os: d.os || '',
@@ -1723,13 +1727,18 @@
           if (done) return;
           done = true;
           d.device = p.device; d.os = p.os; d.browser = p.browser;
-          // 区县：IP 本身只能定位到市一级，区县必须靠访客手机的精确定位；
-          // 等一下 GPS（最多 3 秒），访客点了允许就把区县一起记进去，拒绝就只记到市。
+          // 区县/街道/小区：IP 本身只能定位到市一级，更细的必须靠访客手机的精确定位；
+          // 等一下 GPS（最多 3 秒），访客点了允许就把区县、街道、小区一起记进去，拒绝就只记到市。
           getPreciseGeo().then(function (g) {
             if (g && g.district) {
               d.district = g.district; d.city = g.city || d.city; d.province = g.province || d.province;
               d.postcode = g.postcode || d.postcode; d.latitude = g.latitude; d.longitude = g.longitude;
               d.geoSource = 'gps';
+            }
+            if (g) {
+              d.road = g.road || ''; d.neighbourhood = g.neighbourhood || '';
+              d.plusCode = g.plusCode || ''; d.gpsAccuracy = g.accuracy || 0;
+              if (g.latitude && g.longitude && !d.latitude) { d.latitude = g.latitude; d.longitude = g.longitude; }
             }
             saveVisit(d);
           });
@@ -1779,26 +1788,42 @@
 
       logVisit();
 
-      // 精确定位（取区县）：返回含 district 等字段的对象，拿不到就返回 null
+      // 精确定位（取区县、街道、小区）：返回含 district/road/neighbourhood 等字段的对象，拿不到就返回 null
       function getPreciseGeo() {
         return new Promise(function (resolve) {
           if (!navigator.geolocation) return resolve(null);
           var done = false;
           var timer = window.setTimeout(function () { if (!done) { done = true; resolve(null); } }, 3000);
+          function timedJson(url, ms) {
+            return Promise.race([fetchJSON(url), new Promise(function (r) { window.setTimeout(function () { r(null); }, ms || 4000); })]);
+          }
           try {
             navigator.geolocation.getCurrentPosition(function (pos) {
               if (done) return; done = true; window.clearTimeout(timer);
               var lat = pos.coords.latitude, lon = pos.coords.longitude;
-              fetchJSON('https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=' + lat + '&longitude=' + lon + '&localityLanguage=zh').then(function (g) {
-                if (g && g.locality) return resolve({ district: g.locality, city: g.city || '', province: g.principalSubdivision || '', postcode: g.postcode || '', latitude: lat, longitude: lon });
-                if (g && g.localityInfo && g.localityInfo.administrative) {
-                  var dist = '';
-                  g.localityInfo.administrative.forEach(function (a) { if (a.adminLevel === 8 || a.adminLevel === 9) dist = a.name; });
-                  if (dist) return resolve({ district: dist, city: g.city || '', province: g.principalSubdivision || '', postcode: g.postcode || '', latitude: lat, longitude: lon });
+              var acc = pos.coords.accuracy || 0;
+              var bdcUrl = 'https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=' + lat + '&longitude=' + lon + '&localityLanguage=zh';
+              var nomUrl = 'https://nominatim.openstreetmap.org/reverse?format=json&lat=' + lat + '&lon=' + lon + '&accept-language=zh-CN';
+              Promise.all([timedJson(bdcUrl, 4000), timedJson(nomUrl, 4000)]).then(function (res) {
+                var g = res[0] || {}, n = res[1] || {}, a = (n && n.address) || {};
+                var district = g.locality || '';
+                if (!district && g.localityInfo && g.localityInfo.administrative) {
+                  g.localityInfo.administrative.forEach(function (x) { if (x.adminLevel === 8 || x.adminLevel === 9) district = x.name; });
                 }
-                return fetchJSON('https://nominatim.openstreetmap.org/reverse?format=json&lat=' + lat + '&lon=' + lon + '&accept-language=zh-CN').then(function (n) {
-                  var a = (n && n.address) || {};
-                  resolve({ district: a.city_district || a.district || a.county || a.suburb || '', city: a.city || a.town || '', province: a.state || '', postcode: a.postcode || '', latitude: lat, longitude: lon });
+                if (!district) district = a.city_district || a.district || a.county || a.suburb || '';
+                var road = a.road || '';
+                if (road && a.house_number) road += a.house_number + '号';
+                var neighbourhood = a.residential || a.neighbourhood || a.suburb || a.village || '';
+                resolve({
+                  district: district,
+                  city: g.city || a.city || a.town || '',
+                  province: g.principalSubdivision || a.state || '',
+                  postcode: g.postcode || a.postcode || '',
+                  road: road,
+                  neighbourhood: neighbourhood,
+                  plusCode: g.plusCode || '',
+                  accuracy: acc,
+                  latitude: lat, longitude: lon
                 });
               });
             }, function () { if (!done) { done = true; window.clearTimeout(timer); resolve(null); } }, { timeout: 3000, maximumAge: 60000 });
